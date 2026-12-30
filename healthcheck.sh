@@ -25,6 +25,11 @@ problems=()
 disk="$(df --output=pcent / | tail -1 | tr -dc '0-9')"
 [ "${disk:-0}" -ge "$DISK_THRESHOLD" ] && problems+=("disk ${disk}% ≥ ${DISK_THRESHOLD}%")
 
+# Charger unplugged or socket dead: an always-on laptop should never be on battery.
+if [ "$(cat /sys/class/power_supply/AC/online 2>/dev/null)" = 0 ]; then
+  problems+=("on battery ($(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null)%), check the charger")
+fi
+
 # Docker daemon + any container reporting unhealthy.
 if command -v docker >/dev/null; then
   if docker info >/dev/null 2>&1; then
