@@ -71,7 +71,7 @@ fi
 
 # Nightly Mac backup: last run failed, none worked for 2 days, or its space is filling up.
 if [ -d "$MAC_BACKUP" ]; then
-  head -1 "$MAC_BACKUP/report.txt" 2>/dev/null | grep -q FAILED && problems+=("Mac backup failed")
+  grep -qs '^MAC BACKUP: FAILED' "$MAC_BACKUP/report.txt" && problems+=("Mac backup failed")
   [ -n "$(find "$MAC_BACKUP/last-ok" -mmin -2880 2>/dev/null)" ] || problems+=("no good Mac backup in 2 days")
   full="$(df --output=pcent "$MAC_BACKUP" | tail -1 | tr -dc '0-9')"
   [ "${full:-0}" -ge 85 ] && problems+=("Mac backup space ${full}% full")
