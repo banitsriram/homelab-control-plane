@@ -18,13 +18,14 @@ The design goal is a **Brain / Brawn split**: cheap local hardware stays on 24/7
 - [Remote access (Tailscale)](#remote-access-tailscale)
 - [Security](#security)
 - [Health & alerting](#health--alerting)
+- [Nightly Mac backup](#nightly-mac-backup)
 - [Application host (Kairos)](#application-host-kairos)
 - [Node services — job queue & ingress](#node-services--job-queue--ingress)
 - [Deep dive](#deep-dive)
 
 ## Status — built vs. planned
 
-Honest scope. ✅ is running today, with the file that makes it real; 🧩 has a working skeleton in-repo but isn't deployed yet; 🧭 is roadmap.
+Honest scope. ✅ is running today, with the file that makes it real; ⏸️ is set up but switched off for now; 🧩 has a working skeleton in-repo but isn't deployed yet; 🧭 is roadmap.
 
 | Layer | What | Where | State |
 |---|---|---|---|
@@ -32,9 +33,10 @@ Honest scope. ✅ is running today, with the file that makes it real; 🧩 has a
 | Remote access | Tailscale SSH from macOS — no port forwarding | [ENGINEERING §2](docs/ENGINEERING.md#2-remote-access-tailscale) | ✅ Running |
 | Ops dashboard | `tmux` triple-pane physical-screen telemetry | [`smart_display.sh`](smart_display.sh) | ✅ Running |
 | Boots itself | Dashboard auto-starts on reboot (tty1 autologin) | [`configs/getty@tty1.service.d/`](configs/getty@tty1.service.d) | ✅ Running |
-| Application host | **Kairos** (FastAPI + Caddy) via Docker Compose, bound to the tailnet | [Kairos repo](https://github.com/banitsriram/Kairos) | ✅ Running |
+| Application host | **Kairos** (FastAPI + Caddy) via Docker Compose, bound to the tailnet | [Kairos repo](https://github.com/banitsriram/Kairos) | ⏸️ Paused |
 | Hardened perimeter | Key-only SSH, `ufw` deny-in, Tailscale ACLs | [`configs/sshd_config.d/`](configs/sshd_config.d) | ✅ Running |
-| Health & alerting | systemd timer → probe → ntfy push on failure | [`healthcheck.sh`](healthcheck.sh) | ✅ Running |
+| Health & alerting | systemd timer → probe → mail (or ntfy) on failure, plus a daily summary | [`healthcheck.sh`](healthcheck.sh) | ✅ Running |
+| Mac backup | Nightly encrypted restic copy, sandboxed on the Mac, capped on the server | [`mac-backup.sh`](mac-backup.sh) | ✅ Running |
 | One-command bootstrap | Fresh box → this node, idempotent | [`setup.sh`](setup.sh) | ✅ Running |
 | Public ingress | Cloudflare Tunnel (`cloudflared`) for firewall-friendly HTTP | [`docker-compose.yml`](docker-compose.yml) | 🧩 Scaffolded |
 | Job queue | Redis-backed async worker (Brain→Brawn dispatch) | [`examples/jobqueue/`](examples/jobqueue) | 🧩 Scaffolded |
@@ -71,7 +73,10 @@ make up         # start the Kairos app layer
 ```
 setup.sh              one-command, idempotent bootstrap (packages → hardening → autostart → health)
 smart_display.sh      the tmux physical-screen ops dashboard
-healthcheck.sh        node + app probe, pushes ntfy alerts on failure
+healthcheck.sh        node + app probe: alerts on failure, --daily mails a summary
+setup-mail.sh         turns on the alert and summary mail (Gmail app password)
+mac-backup.sh         runs on the Mac: nightly restic backup to this node
+setup-mac-backup.sh   server side of that backup: capped space + SFTP-only account
 docker-compose.yml    node-level infra services — redis job queue, cloudflared ingress
 examples/jobqueue/    minimal Brain→Brawn dispatch (enqueue + worker) over redis
 Makefile              one entrypoint for the common tasks
@@ -118,14 +123,59 @@ A box you can reach from anywhere needs a real perimeter, so `setup.sh` applies 
 
 ## Health & alerting
 
-An ops node should tell *you* when it's unhealthy, not wait to be noticed. [`healthcheck.sh`](healthcheck.sh) runs from a systemd timer every 5 minutes and checks disk, the Docker daemon, the Kairos endpoint, and the Tailscale link. On failure it pushes to [ntfy](https://ntfy.sh) and logs to syslog. Point it at your topic in `/etc/homelab/health.env`:
+An ops node should tell *you* when it's unhealthy, not wait to be noticed. [`healthcheck.sh`](healthcheck.sh) runs from a systemd timer every 5 minutes and checks disk, the charger, the Docker daemon and its containers, failed services, the Tailscale link, and the [Mac backup](#nightly-mac-backup). On failure it pushes to [ntfy](https://ntfy.sh) and logs to syslog. Point it at your topic in `/etc/homelab/health.env`:
 
 ```bash
 # /etc/homelab/health.env
 NTFY_URL=https://ntfy.sh/your-secret-topic
 ```
 
+It can also mail you through Gmail: once when a problem appears, once when it clears, and a short summary every morning at 08:00. This asks for your address and a Google [app password](https://myaccount.google.com/apppasswords), and keeps both in root-only files:
+
+```bash
+sudo ./setup-mail.sh
+```
+
+If the morning mail stops arriving, the node is off or offline.
+
+## Nightly Mac backup
+
+[`mac-backup.sh`](mac-backup.sh) sends an encrypted [restic](https://restic.net) copy of the Mac's `~/Projects` to this node and adds a report to the daily mail. It keeps 7 daily, 4 weekly and 6 monthly versions.
+
+- **On the Mac**, restic runs in a [sandbox](configs/mac-backup.sb): it can read the contents of `~/Projects` and its own SSH key and settings, write only its cache and a temp folder, and connect only on the SSH port.
+- **On the server**, the backup lives in an 80 GB disk image, so it can't fill the disk. Its account can only transfer files, inside that space.
+
+Set it up once:
+
+```bash
+# Mac: a key just for this, copied to the server
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/homelab_backup
+scp ~/.ssh/homelab_backup.pub <server>:mac-backup.pub
+
+# Server
+sudo ./setup-mac-backup.sh ~/mac-backup.pub
+
+# Mac: add a "homelab-backup" host to ~/.ssh/config (HostName <server>, User macbackup,
+# IdentityFile ~/.ssh/homelab_backup), then choose a password and create the backup
+brew install restic
+security add-generic-password -s homelab-backup -a restic -w
+export RESTIC_REPOSITORY=sftp:homelab-backup:/data/repo
+export RESTIC_PASSWORD_COMMAND="security find-generic-password -s homelab-backup -w"
+restic init
+./mac-backup.sh
+```
+
+Schedule `mac-backup.sh` with a launchd agent (`StartCalendarInterval`); a run missed during sleep starts at the next wake. Keep a second copy of the password somewhere safe: without it, the backup can't be opened.
+
+To restore, use the same two `export` lines and a new folder:
+
+```bash
+restic restore latest --target ~/restored --include "$HOME/Projects/<name>"
+```
+
 ## Application host (Kairos)
+
+*Paused for now: its containers are stopped and its data is kept.*
 
 The node hosts **[Kairos](https://github.com/banitsriram/Kairos)** (a personal life dashboard) — a FastAPI backend behind a Caddy reverse proxy, bound to the tailnet and never exposed to the public internet. Kairos ships its own `docker-compose.yml`, so the node just runs it from source:
 

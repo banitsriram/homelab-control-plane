@@ -1,0 +1,32 @@
+; macOS sandbox for restic, used by mac-backup.sh. Everything is denied unless listed.
+(version 1)
+(deny default)
+(import "system.sb")
+
+; Programs: restic, and the ssh it uses to reach the server.
+(allow process-fork)
+(allow process-exec (literal (param "RESTIC")) (literal "/usr/bin/ssh"))
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+
+; Read only: the projects, restic itself, and the one SSH key for the backup account.
+(allow file-read-metadata)
+(allow file-read*
+  (subpath (param "SOURCE"))
+  (literal (param "RESTIC"))
+  (literal "/usr/bin/ssh")
+  (subpath "/private/etc/ssh")
+  (literal "/private/etc/passwd")
+  (literal (string-append (param "HOME") "/.ssh/config"))
+  (literal (string-append (param "HOME") "/.ssh/known_hosts"))
+  (literal (string-append (param "HOME") "/.ssh/homelab_backup"))
+  (literal (string-append (param "HOME") "/.ssh/homelab_backup.pub")))
+
+; Write: only its own cache and a temporary folder.
+(allow file-read* file-write*
+  (subpath (param "CACHE"))
+  (subpath (param "TMP")))
+
+; Network: outgoing SSH only.
+(allow network-outbound (remote tcp "*:22"))

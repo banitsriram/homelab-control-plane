@@ -1,0 +1,10 @@
+# Mail a short status summary every morning.
+[Unit]
+Description=Daily Homelab summary mail
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
