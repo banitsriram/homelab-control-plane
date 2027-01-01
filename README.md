@@ -25,7 +25,7 @@ The design goal is a **Brain / Brawn split**: cheap local hardware stays on 24/7
 
 ## Status — built vs. planned
 
-Honest scope. ✅ is running today, with the file that makes it real; 🧩 has a working skeleton in-repo but isn't deployed yet; 🧭 is roadmap.
+Honest scope. ✅ is running today, with the file that makes it real; ⏸️ is set up but switched off for now; 🧩 has a working skeleton in-repo but isn't deployed yet; 🧭 is roadmap.
 
 | Layer | What | Where | State |
 |---|---|---|---|
@@ -33,7 +33,7 @@ Honest scope. ✅ is running today, with the file that makes it real; 🧩 has a
 | Remote access | Tailscale SSH from macOS — no port forwarding | [ENGINEERING §2](docs/ENGINEERING.md#2-remote-access-tailscale) | ✅ Running |
 | Ops dashboard | `tmux` triple-pane physical-screen telemetry | [`smart_display.sh`](smart_display.sh) | ✅ Running |
 | Boots itself | Dashboard auto-starts on reboot (tty1 autologin) | [`configs/getty@tty1.service.d/`](configs/getty@tty1.service.d) | ✅ Running |
-| Application host | **Kairos** (FastAPI + Caddy) via Docker Compose, bound to the tailnet | [Kairos repo](https://github.com/banitsriram/Kairos) | ✅ Running |
+| Application host | **Kairos** (FastAPI + Caddy) via Docker Compose, bound to the tailnet | [Kairos repo](https://github.com/banitsriram/Kairos) | ⏸️ Paused |
 | Hardened perimeter | Key-only SSH, `ufw` deny-in, Tailscale ACLs | [`configs/sshd_config.d/`](configs/sshd_config.d) | ✅ Running |
 | Health & alerting | systemd timer → probe → mail (or ntfy) on failure, plus a daily summary | [`healthcheck.sh`](healthcheck.sh) | ✅ Running |
 | Mac backup | Nightly encrypted restic copy, sandboxed on the Mac, capped on the server | [`mac-backup.sh`](mac-backup.sh) | ✅ Running |
@@ -174,6 +174,8 @@ restic restore latest --target ~/restored --include "$HOME/Projects/<name>"
 ```
 
 ## Application host (Kairos)
+
+*Paused for now: its containers are stopped and its data is kept.*
 
 The node hosts **[Kairos](https://github.com/banitsriram/Kairos)** (a personal life dashboard) — a FastAPI backend behind a Caddy reverse proxy, bound to the tailnet and never exposed to the public internet. Kairos ships its own `docker-compose.yml`, so the node just runs it from source:
 
